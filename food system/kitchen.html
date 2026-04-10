@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>廚房與收銀控單系統</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>.btn-press:active { transform: scale(0.95); transition: transform 0.1s; }</style>
+</head>
+<body class="bg-gray-900 text-white min-h-screen p-6 font-sans">
+
+    <div class="flex flex-col xl:flex-row justify-between items-start xl:items-center mb-6 border-b border-gray-700 pb-4 gap-4">
+        <div>
+            <h1 class="text-3xl font-black flex items-center gap-3 text-gray-100">🍳 內場火力控單中心</h1>
+            <p id="lastUpdate" class="text-sm text-gray-400 mt-2 font-mono">最後同步: 讀取中...</p>
+        </div>
+        
+        <div class="flex flex-wrap items-center gap-3">
+            <div class="bg-gray-800 border border-gray-700 px-6 py-2.5 rounded-xl shadow-inner flex items-center gap-6">
+                <div>
+                    <p class="text-gray-500 text-[10px] font-black uppercase tracking-widest mb-0.5">實收金額</p>
+                    <p class="text-2xl font-black text-green-400">$<span id="statRevenue">0</span></p>
+                </div>
+                <div class="border-l border-gray-700 pl-6">
+                    <p class="text-gray-500 text-[10px] font-black uppercase tracking-widest mb-0.5">結帳單數</p>
+                    <p class="text-2xl font-black text-blue-400"><span id="statCount">0</span></p>
+                </div>
+            </div>
+
+            <button id="storeToggleBtn" onclick="toggleStoreStatus()" class="bg-gray-700 text-white px-5 py-3 rounded-xl font-black shadow-lg btn-press transition tracking-widest flex items-center gap-2 border border-gray-600">
+                ⏳ 狀態讀取中...
+            </button>
+
+            <button onclick="enableSound()" class="bg-yellow-600 hover:bg-yellow-500 p-3 ml-1 rounded-xl transition font-bold shadow btn-press" title="開啟新單音效">🔊</button>
+            <button onclick="fetchData()" class="bg-gray-800 hover:bg-gray-700 p-3 rounded-xl transition border border-gray-600 btn-press" title="手動更新">🔄</button>
+        </div>
+    </div>
+
+    <div class="bg-gradient-to-r from-gray-800 to-gray-900 border border-blue-900/50 px-6 py-5 rounded-2xl shadow-2xl mb-8">
+        <h2 class="text-blue-400 font-extrabold mb-4 flex items-center gap-2 text-lg">👨‍🍳 內場集中火力區 (待製作總量)</h2>
+        <div id="aggregateBoard" class="flex flex-wrap gap-3">
+            <span class="text-gray-500 text-sm animate-pulse">精算中...</span>
+        </div>
+    </div>
+
+    <div id="orderGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-6"></div>
+
+    <script>
+        // ✅ 已經換成你提供的正確網址
+        const GAS_URL = 'https://script.google.com/macros/s/AKfycbwFHD33NG8luHITwauBXPFTBwMp5UqpenzNcT-yjzcfx42GoaClHAWi1CbARwf7VP_I/exec';
+
+        let soundEnabled = false;
+        let lastPendingCount = 0;
+        let currentStoreStatus = 'Open'; 
+        const dingSound = new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3'); 
+
+        function enableSound() {
+            soundEnabled = true; dingSound.play().catch(e=>{}); 
+            alert("✅ 廚房新單提示音已開啟！\n(如果覺得吵可以重新整理網頁來關閉)");
+        }
+
+        async function toggleStoreStatus() {
+            const btn = document.getElementById('storeToggleBtn');
+            btn.innerHTML = '<div class="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div> 切換中...';
+            btn.disabled = true;
+
+            const newStatus = currentStoreStatus === 'Open' ? 'Closed' : 'Open';
+
+            try {
+                const response = await fetch(GAS_URL, {
+                    method: 'POST', 
+                    body: JSON.stringify({ action: 'toggleStoreStatus', status: newStatus }), 
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' }
+                });
+                const result = await response.json();
+                if(result.success) {
+                    currentStoreStatus = newStatus;
+                    updateToggleBtnUI();
+                }
+            } catch (error) {
+                alert('切換失敗，請重試！');
+            }
+            btn.disabled = false;
+        }
+
+        function updateToggleBtnUI() {
+            const btn = document.getElementById('storeToggleBtn');
+            if (currentStoreStatus === 'Open') {
+                btn.className = 'bg-green-600 hover:bg-green-500 text-white px-5 py-3 rounded-xl font-black shadow-lg btn-press transition tracking-widest flex items-center gap-2 shadow-green-600/30';
+                btn.innerHTML = '🟢 正常接單中 (點擊暫停)';
+            } else {
+                btn.className = 'bg-red-600 hover:bg-red-500 text-white px-5 py-3 rounded-xl font-black shadow-lg btn-press transition tracking-widest flex items-center gap-2 shadow-red-600/30 animate-pulse';
+                btn.innerHTML = '🔴 已暫停接單 (點擊開放)';
+            }
+        }
+
+        async function fetchData() {
+            fetchOrders(); fetchStats();
+        }
+
+        async function fetchStats() {
+            try {
+                const response = await fetch(`${GAS_URL}?action=getStats&t=${new Date().getTime()}`);
+                const stats = await response.json();
+                document.getElementById('statRevenue').innerText = stats.totalRevenue.toLocaleString();
+                document.getElementById('statCount').innerText = stats.paidCount;
+                
+                if (stats.storeStatus) {
+                    currentStoreStatus = stats.storeStatus;
+                    updateToggleBtnUI();
+                }
+            } catch (error) {}
+        }
+
+        function calculateTotalItems(orders) {
+            let itemCounts = {};
+            orders.forEach(order => {
+                if (order.status === 'Pending' || order.status === 'Preparing') {
+                    let items = order.items.split(', ');
+                    items.forEach(itemStr => {
+                        let match = itemStr.trim().match(/(.+) x(\d+)/);
+                        if (match) {
+                            let name = match[1], qty = parseInt(match[2]);
+                            itemCounts[name] = (itemCounts[name] || 0) + qty;
+                        }
+                    });
+                }
+            });
+
+            const board = document.getElementById('aggregateBoard');
+            board.innerHTML = '';
+            const keys = Object.keys(itemCounts);
+            if (keys.length === 0) { board.innerHTML = '<span class="text-gray-600 text-sm font-bold">👍 目前單子全清空啦！可以喘口氣！</span>'; return; }
+            
+            keys.forEach(name => {
+                board.innerHTML += `
+                    <div class="bg-blue-600/20 border border-blue-500/50 pl-4 pr-1 py-1.5 rounded-xl flex items-center gap-3 shadow-sm">
+                        <span class="text-blue-100 font-bold tracking-wide">${name}</span>
+                        <span class="bg-blue-500 text-white font-black px-3 py-1 rounded-lg text-lg shadow-inner">x${itemCounts[name]}</span>
+                    </div>
+                `;
+            });
+        }
+
+        async function fetchOrders() {
+            try {
+                const response = await fetch(`${GAS_URL}?action=getOrders&t=${new Date().getTime()}`);
+                const orders = await response.json();
+                
+                const currentPendingCount = orders.filter(o => o.status === 'Pending').length;
+                if (soundEnabled && currentPendingCount > lastPendingCount) { dingSound.play().catch(e => {}); }
+                lastPendingCount = currentPendingCount;
+
+                renderOrders(orders);
+                calculateTotalItems(orders);
+                document.getElementById('lastUpdate').innerText = `最後同步: ${new Date().toLocaleTimeString('zh-TW', {hour12: false})}`;
+            } catch (error) { console.error('抓取訂單失敗'); }
+        }
+
+        function renderOrders(orders) {
+            const grid = document.getElementById('orderGrid');
+            grid.innerHTML = '';
+            if(orders.length === 0) { grid.innerHTML = `<p class="col-span-full text-center text-gray-500 text-2xl mt-16 font-bold tracking-widest">目前沒有未處理的訂單 🎉</p>`; return; }
+
+            orders.forEach(order => {
+                const isPaid = order.payment === '已付款';
+                let cardColor = '', statusText = '', actionButton = '';
+
+                if (order.status === 'Pending') {
+                    cardColor = 'bg-gray-800 border-gray-600'; statusText = '🚨 待製作';
+                    actionButton = `<button onclick="updateStatus('${order.orderId}', 'Preparing')" class="flex-1 bg-yellow-600 hover:bg-yellow-500 text-gray-900 font-black py-3 rounded-lg shadow-lg btn-press transition">開始製作</button>`;
+                } else if (order.status === 'Preparing') {
+                    cardColor = 'bg-yellow-900/40 border-yellow-600'; statusText = '🔥 製作中';
+                    actionButton = `<button onclick="updateStatus('${order.orderId}', 'Ready')" class="flex-1 bg-green-600 hover:bg-green-500 text-white font-black py-3 rounded-lg shadow-lg text-lg btn-press transition">✅ 完成出餐</button>`;
+                } else if (order.status === 'Ready') {
+                    cardColor = 'bg-green-900/40 border-green-500 shadow-[0_0_20px_rgba(34,197,94,0.3)]'; statusText = '🔔 等待取餐';
+                    actionButton = `<button onclick="updateStatus('${order.orderId}', 'Completed')" class="flex-1 bg-blue-600 hover:bg-blue-500 text-white font-black py-3 rounded-lg shadow-lg text-lg btn-press transition">🛍️ 客人已取走 (結案)</button>`;
+                }
+
+                grid.innerHTML += `
+                    <div class="${cardColor} border-t-4 rounded-2xl shadow-xl p-5 flex flex-col justify-between h-full relative overflow-hidden transition-all duration-300 group hover:shadow-2xl hover:-translate-y-1">
+                        <div class="absolute top-0 right-0 px-4 py-1.5 rounded-bl-xl font-black text-xs tracking-widest uppercase ${isPaid ? 'bg-green-500 text-white' : 'bg-red-600 text-white animate-pulse'}">
+                            ${isPaid ? '✅ 已付款' : '⚠️ 尚未結帳'}
+                        </div>
+                        <div>
+                            <div class="flex justify-between items-start mb-3 mt-3">
+                                <span class="px-3 py-1 bg-black/50 rounded-lg text-xs font-bold text-gray-300 tracking-wide">${statusText}</span>
+                                <span class="text-xs text-gray-400 font-mono mr-20">${order.time.split(' ')[1] || order.time}</span>
+                            </div>
+                            <h2 class="text-3xl font-black mb-1 text-white tracking-wide">${order.customer} <span class="text-sm font-medium text-gray-500 ml-2">#${order.orderId.replace('ORD', '').slice(-4)}</span></h2>
+                            <p class="text-sm text-gray-400 mb-5 font-mono">應收金額: <span class="text-xl font-black text-red-400 ml-1">$${order.total}</span></p>
+                            <div class="bg-black/40 p-4 rounded-xl mb-5 border border-white/5 shadow-inner">
+                                <p class="text-xl leading-relaxed whitespace-pre-wrap font-bold text-gray-100">${order.items.replace(/,/g, '\n')}</p>
+                            </div>
+                            ${order.remarks ? `<div class="bg-red-900/40 p-3 rounded-xl border border-red-500/50 mb-5"><p class="text-sm font-bold text-red-300 tracking-wide">⚠️ 備註：${order.remarks}</p></div>` : ''}
+                        </div>
+                        <div class="flex flex-col gap-3 mt-auto pt-2">
+                            ${!isPaid ? `<button onclick="markPaid('${order.orderId}')" class="w-full bg-red-600 hover:bg-red-500 text-white font-black py-3 rounded-lg shadow-lg btn-press transition flex justify-center items-center gap-2 tracking-widest text-lg">💰 收款 $${order.total}</button>` : ''}
+                            <div class="flex space-x-2">${actionButton}</div>
+                        </div>
+                    </div>
+                `;
+            });
+        }
+
+        async function markPaid(orderId) { fetchData(); await fetch(GAS_URL, { method: 'POST', body: JSON.stringify({ action: 'updatePayment', orderId: orderId }), headers: { 'Content-Type': 'text/plain;charset=utf-8' } }); fetchData(); }
+        async function updateStatus(orderId, status) { fetchData(); await fetch(GAS_URL, { method: 'POST', body: JSON.stringify({ action: 'updateStatus', orderId: orderId, status: status }), headers: { 'Content-Type': 'text/plain;charset=utf-8' } }); fetchData(); }
+
+        setInterval(fetchData, 5000); 
+        fetchData();
+    </script>
+</body>
+</html>

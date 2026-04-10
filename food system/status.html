@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>訂單進度追蹤</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>.btn-press:active { transform: scale(0.95); transition: transform 0.1s; }</style>
+</head>
+<body class="bg-gray-100 flex items-center justify-center min-h-screen p-4 font-sans selection:bg-blue-200">
+    <div class="bg-white p-8 rounded-2xl shadow-xl w-full max-w-md border border-gray-100 relative">
+        <h1 class="text-2xl font-black text-center mb-8 text-blue-700 tracking-wide">🔍 訂單進度追蹤</h1>
+        
+        <div class="mb-5 relative">
+            <input type="text" id="searchInput" placeholder="輸入訂單編號 (如 ORD123...)" 
+                   class="w-full px-5 py-4 bg-gray-50 border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:bg-white transition font-mono text-center text-lg uppercase shadow-inner">
+        </div>
+        <button onclick="checkStatus()" id="searchBtn" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-4 rounded-xl transition shadow-lg shadow-blue-600/30 btn-press text-lg tracking-wider">
+            查詢最新狀態
+        </button>
+
+        <div id="resultArea" class="mt-8 hidden transition-all duration-300"></div>
+        
+        <div class="mt-10 text-center flex justify-between px-2">
+           <a href="index.html" class="text-gray-500 hover:text-blue-600 font-bold transition btn-press">← 返回點餐</a>
+           <button onclick="checkStatus()" class="text-blue-500 hover:text-blue-700 font-bold hidden transition btn-press flex items-center gap-1" id="refreshBtn">🔄 重新整理</button>
+        </div>
+    </div>
+
+    <script>
+        // ✅ 已經換成你提供的正確網址
+        const GAS_URL = 'https://script.google.com/macros/s/AKfycbwFHD33NG8luHITwauBXPFTBwMp5UqpenzNcT-yjzcfx42GoaClHAWi1CbARwf7VP_I/exec';
+
+        window.onload = () => {
+            const urlParams = new URLSearchParams(window.location.search);
+            const id = urlParams.get('id');
+            if(id) {
+                document.getElementById('searchInput').value = id;
+                checkStatus();
+            }
+        };
+
+        async function checkStatus() {
+            let orderId = document.getElementById('searchInput').value.trim();
+            if (!orderId) return alert('請先輸入訂單編號！');
+            
+            if (!orderId.toUpperCase().startsWith('ORD')) {
+                orderId = 'ORD' + orderId;
+                document.getElementById('searchInput').value = orderId;
+            }
+
+            const btn = document.getElementById('searchBtn');
+            const resultArea = document.getElementById('resultArea');
+            const refreshBtn = document.getElementById('refreshBtn');
+            
+            btn.innerHTML = '<div class="animate-spin rounded-full h-6 w-6 border-b-2 border-white mx-auto"></div>'; 
+            btn.disabled = true;
+            resultArea.classList.add('hidden');
+
+            try {
+                const response = await fetch(`${GAS_URL}?action=checkStatus&orderId=${orderId}&t=${new Date().getTime()}`);
+                const data = await response.json();
+
+                resultArea.classList.remove('hidden');
+                refreshBtn.classList.remove('hidden');
+                
+                if (data.found) {
+                    let statusConfig = {
+                        'Pending':   { color: 'gray', icon: '📝', text: '老闆已收單', desc: '您的訂單已送達，等待廚房製作。' },
+                        'Preparing': { color: 'yellow', icon: '🔥', text: '製作中', desc: '大廚正在為您準備餐點！' },
+                        'Ready':     { color: 'green', icon: '🏃‍♂️', text: '請至攤位取餐', desc: '餐點好囉！請盡快憑姓名取餐。' },
+                        'Completed': { color: 'blue', icon: '✅', text: '訂單已完成', desc: '感謝您的購買，祝您用餐愉快！' }
+                    };
+
+                    const cfg = statusConfig[data.status] || statusConfig['Pending'];
+                    const isPaid = data.payment === '已付款';
+                    
+                    resultArea.innerHTML = `
+                        <div class="p-6 rounded-2xl border-2 border-${cfg.color}-400 bg-${cfg.color}-50 text-center shadow-inner relative overflow-hidden transition-all duration-300">
+                            <div class="absolute top-0 left-0 w-full py-1.5 text-xs tracking-widest uppercase font-black text-white ${isPaid ? 'bg-green-500' : 'bg-red-500 animate-pulse'}">
+                                ${isPaid ? '✅ 訂單已結帳' : '⚠️ 尚未付款，請盡速至攤位結帳！'}
+                            </div>
+                            <h3 class="text-gray-600 font-bold mb-3 mt-6 border-b border-${cfg.color}-200 pb-2">顧客：${data.customer}</h3>
+                            <div class="text-6xl mb-3 ${data.status === 'Ready' ? 'animate-bounce' : ''}">${cfg.icon}</div>
+                            <h2 class="text-3xl font-bold text-${cfg.color}-600 mb-2">${cfg.text}</h2>
+                            <p class="text-${cfg.color}-800 font-medium">${cfg.desc}</p>
+                            ${!isPaid && data.status === 'Pending' ? `<p class="mt-4 text-sm text-red-600 font-bold">👉 溫馨提醒：請先至攤位付款，廚房才會開始製作喔！</p>` : ''}
+                        </div>
+                    `;
+                } else {
+                    resultArea.innerHTML = `
+                        <div class="p-6 rounded-xl border-2 border-gray-300 bg-gray-100 text-center">
+                            <div class="text-4xl mb-2">🥲</div>
+                            <h2 class="text-xl font-bold text-gray-700 mb-2">找不到此訂單</h2>
+                            <p class="text-gray-500">請確認編號是否輸入正確。</p>
+                        </div>
+                    `;
+                }
+            } catch (error) {
+                alert('查詢失敗，請檢查網路狀態');
+            } finally {
+                btn.innerText = '查詢最新狀態'; btn.disabled = false;
+            }
+        }
+    </script>
+</body>
+</html>
